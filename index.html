@@ -6,6 +6,7 @@
   <title>FORTIS Billing - Billing & Stock</title>
   <link id="dynamic-favicon" rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%2316a34a'/%3E%3Cpath d='M18 18h28v7H25v6h17v7H25v8h-7V18z' fill='%23ffffff'/%3E%3C/svg%3E" />
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
   <script src="https://checkout.razorpay.com/v1/checkout.js"></script>
   <style>
     :root {
@@ -525,12 +526,34 @@
     .search-icon-btn { flex:0 0 32px; width:32px; height:31px; border:1px solid var(--primary); border-radius:6px; background:var(--primary); color:#fff; cursor:pointer; font-size:16px; display:inline-flex; align-items:center; justify-content:center; }
     .search-icon-btn:hover { filter:brightness(.92); }
     .stock-toolbar .search-control { width:100%; }
+    #eway-fields[hidden] { display:none !important; }
     @media (max-width:900px) {
       #tab-invoice { height:auto; min-height:0; overflow:visible; display:none; }
       #tab-invoice.active { display:flex; }
       #tab-invoice .billing-items-card { min-height:360px; }
       #tab-invoice .billing-items-scroll { max-height:420px; }
-      body.billing-screen-active { overflow:auto; padding-bottom:50px; }
+      html, body { min-height:100%; }
+      body.billing-screen-active {
+        height:auto;
+        min-height:100vh;
+        overflow-x:hidden;
+        overflow-y:auto !important;
+        -webkit-overflow-scrolling:touch;
+        touch-action:pan-y;
+        padding-bottom:calc(50px + env(safe-area-inset-bottom, 0px));
+      }
+      #main-workspace { min-height:0; }
+      #tab-invoice.active {
+        height:auto;
+        min-height:0;
+        overflow:visible;
+      }
+      #tab-invoice .billing-items-card { flex:0 0 auto; }
+      #tab-invoice .billing-items-scroll {
+        max-height:min(55vh, 420px);
+        overflow-y:auto;
+        -webkit-overflow-scrolling:touch;
+      }
       #tab-invoice .billing-actions-card { justify-content:flex-end; }
       #tab-invoice .billing-actions-card .action-bar { justify-content:flex-end; }
       #tab-invoice .billing-totals-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
@@ -1081,6 +1104,26 @@
       }
       .modal-actions { display: none; }
     }
+
+    /* Compact floating calculator */
+    #fortis-calculator {
+      position: fixed; right: 18px; top: 78px; width: 278px; max-width: calc(100vw - 24px);
+      background: var(--card); color: var(--text); border: 1px solid var(--border);
+      border-radius: 12px; box-shadow: 0 14px 38px rgba(0,0,0,.28);
+      padding: 12px; z-index: 950; display: none;
+    }
+    #fortis-calculator.open { display: block; }
+    .fortis-calc-head { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:10px; font-weight:800; }
+    .fortis-calc-display { background:var(--card-2); border:1px solid var(--border); border-radius:8px; padding:10px; margin-bottom:9px; text-align:right; overflow:hidden; }
+    #fortis-calc-expression { min-height:16px; color:var(--muted); font-size:.7rem; overflow-wrap:anywhere; }
+    #fortis-calc-result { font-size:1.55rem; font-weight:800; min-height:30px; overflow-wrap:anywhere; }
+    .fortis-calc-keys { display:grid; grid-template-columns:repeat(4,1fr); gap:6px; }
+    .fortis-calc-keys button { min-height:40px; border:1px solid var(--border); border-radius:7px; background:var(--card-2); color:var(--text); font-size:1rem; font-weight:700; cursor:pointer; }
+    .fortis-calc-keys button:hover { border-color:var(--primary); background:var(--border); }
+    .fortis-calc-keys button.operator { color:var(--primary); }
+    .fortis-calc-keys button.equals { background:var(--primary); color:#fff; border-color:var(--primary); }
+    @media(max-width:520px) { #fortis-calculator { right:10px; top:68px; width:260px; } }
+
   </style>
 </head>
 <body class="auth-locked">
@@ -1107,6 +1150,8 @@
       <button type="button" class="nav-btn" id="btn-nav-stock" onclick="switchTab('stock')">Stock</button>
       <button type="button" class="nav-btn" id="btn-nav-profit" onclick="switchTab('profit')">Profit</button>
       <button type="button" class="nav-btn" id="btn-nav-customers" onclick="switchTab('customers')">Customers & Bills</button>
+      <button type="button" class="nav-btn" id="btn-nav-eway" onclick="openEwayFromNav()">E-Way Bill</button>
+      <button type="button" class="nav-btn" id="btn-nav-calculator" onclick="toggleFortisCalculator()">Calculator</button>
     </div>
 
     <div class="header-actions">
@@ -1152,6 +1197,39 @@
       </div>
     </div>
   </header>
+
+  <aside id="fortis-calculator" aria-label="Calculator" aria-hidden="true">
+    <div class="fortis-calc-head">
+      <span>Calculator</span>
+      <button type="button" class="icon-btn" aria-label="Close calculator" title="Close" onclick="toggleFortisCalculator(false)">×</button>
+    </div>
+    <div class="fortis-calc-display">
+      <div id="fortis-calc-expression"></div>
+      <div id="fortis-calc-result" aria-live="polite">0</div>
+    </div>
+    <div class="fortis-calc-keys">
+      <button type="button" onclick="fortisCalcClear()">AC</button>
+      <button type="button" onclick="fortisCalcBackspace()">⌫</button>
+      <button type="button" class="operator" onclick="fortisCalcOperator('%')">%</button>
+      <button type="button" class="operator" onclick="fortisCalcOperator('÷')">÷</button>
+      <button type="button" onclick="fortisCalcDigit('7')">7</button>
+      <button type="button" onclick="fortisCalcDigit('8')">8</button>
+      <button type="button" onclick="fortisCalcDigit('9')">9</button>
+      <button type="button" class="operator" onclick="fortisCalcOperator('×')">×</button>
+      <button type="button" onclick="fortisCalcDigit('4')">4</button>
+      <button type="button" onclick="fortisCalcDigit('5')">5</button>
+      <button type="button" onclick="fortisCalcDigit('6')">6</button>
+      <button type="button" class="operator" onclick="fortisCalcOperator('-')">−</button>
+      <button type="button" onclick="fortisCalcDigit('1')">1</button>
+      <button type="button" onclick="fortisCalcDigit('2')">2</button>
+      <button type="button" onclick="fortisCalcDigit('3')">3</button>
+      <button type="button" class="operator" onclick="fortisCalcOperator('+')">+</button>
+      <button type="button" onclick="fortisCalcSign()">±</button>
+      <button type="button" onclick="fortisCalcDigit('0')">0</button>
+      <button type="button" onclick="fortisCalcDecimal()">.</button>
+      <button type="button" class="equals" onclick="fortisCalcEquals()">=</button>
+    </div>
+  </aside>
 
   <!-- Full Green Background Welcome Screen -->
   <section id="fortis-welcome-screen">
@@ -1327,6 +1405,25 @@
                 <input type="text" id="inv-notes" class="bill-seq" placeholder="" />
               </div>
             </div>
+            <div style="margin-top:5px;border-top:1px dashed var(--border);padding-top:6px;">
+              <label style="display:flex;align-items:center;gap:6px;color:var(--text);">
+                <input type="checkbox" id="inv-eway-enabled" style="width:auto;margin:0;" onchange="toggleEwayFields()" />
+                <strong>Generate / Record E-Way Bill Details</strong>
+              </label>
+              <div id="eway-fields" hidden style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:5px 8px;margin-top:6px;">
+                <div><label>Supply Type</label><select id="eway-supply-type"><option value="Outward">Outward</option><option value="Inward">Inward</option></select></div>
+                <div><label>Document Type</label><select id="eway-doc-type"><option value="Tax Invoice">Tax Invoice</option><option value="Bill of Supply">Bill of Supply</option><option value="Delivery Challan">Delivery Challan</option></select></div>
+                <div><label>Document / Invoice No.</label><input id="eway-doc-no" placeholder="Document number" /></div>
+                <div><label>Approx. Distance (KM)</label><input id="eway-distance" type="number" min="0" placeholder="Distance" /></div>
+                <div><label>Dispatch From</label><input id="eway-from" placeholder="Dispatch location" /></div>
+                <div><label>Ship To / Place</label><input id="eway-to" placeholder="Delivery location" /></div>
+                <div><label>Transporter Name</label><input id="eway-transporter" placeholder="Transporter name" /></div>
+                <div><label>Transporter ID / GSTIN</label><input id="eway-transporter-id" placeholder="GSTIN / TRANS ID" /></div>
+                <div style="grid-column:span 2;"><label>Vehicle Number</label><input id="eway-vehicle" placeholder="Vehicle registration number" /></div>
+                <div style="grid-column:span 2;display:flex;align-items:end;"><button type="button" class="btn btn-accent" onclick="openEwayBillPortal()">Open Official E-Way Bill Portal ↗</button></div>
+                <div style="grid-column:1/-1;font-size:.68rem;color:var(--muted);">Transport details are saved with this invoice. Complete final government E-Way Bill generation and obtain the EWB number on the official portal or through an authorized GST API.</div>
+              </div>
+            </div>
           </div>
         </div>
       </div>
@@ -1336,6 +1433,7 @@
           <span>Bill Items (Barcode / Code Auto-Focus)</span>
           <div style="display:flex; gap:6px; align-items:center;">
             <span style="font-size:0.7rem; color:var(--primary); font-weight:700;" id="sync-status-indicator">Auto-Focus Active</span>
+            <button type="button" class="btn btn-secondary" onclick="openQuickStockPicker()" title="Search Stock (Alt+S)">🔍 Search Stock (Alt+S)</button>
             <button type="button" class="btn btn-accent" onclick="addItemRow(true)">+ Add Row</button>
           </div>
         </div>
@@ -1897,6 +1995,8 @@
           <label><input type="checkbox" id="bf-show-discount" style="width:auto; margin-right:6px;" onchange="renderLiveFormatPreview()" /> Show Discount &amp; Delivery</label>
           <label><input type="checkbox" id="bf-show-balance" style="width:auto; margin-right:6px;" onchange="renderLiveFormatPreview()" /> Show Previous &amp; Due Balance</label>
           <label><input type="checkbox" id="bf-show-notes" style="width:auto; margin-right:6px;" onchange="renderLiveFormatPreview()" /> Show Notes &amp; Footer Note</label>
+          <label><input type="checkbox" id="bf-show-logo" style="width:auto; margin-right:6px;" onchange="renderLiveFormatPreview()" /> Show Shop Logo</label>
+          <label><input type="checkbox" id="bf-show-qr" style="width:auto; margin-right:6px;" onchange="renderLiveFormatPreview()" /> Show Invoice QR Code</label>
           <label>Bill Heading / Quote</label><input type="text" id="bf-bill-quote" placeholder="Thank you for shopping with us!" oninput="renderLiveFormatPreview()" />
           <label>Footer Note</label>
           <input type="text" id="bf-footer-note" placeholder="Thank you for your business!" oninput="renderLiveFormatPreview()" />
@@ -1976,7 +2076,7 @@
       remove
     } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-database.js";
 
-    const DEFAULT_RAZORPAY_KEY_ID = 'rzp_test_U8fNQIndSgw76Z';
+    const DEFAULT_RAZORPAY_KEY_ID = 'rzp_live_UBKXDwN3NxqRzI';
     const STORAGE_PREFIX = 'fortis_billing_v4_';
 
     // Updated Pricing Plans:
@@ -2062,13 +2162,16 @@
       showDiscount: true,
       showBalance: true,
       showNotes: true,
+      showLogo: true,
+      showQr: true,
+      billQuote: '',
       footerNote: ''
     };
     let stockItems = [];
     let customers = [];
     let invoices = [];
     let payments = [];
-    let activePreviewData = null;
+    let activePreviewData = null; window.activePreviewData = null;
     let editingInvoiceNo = null;
     let paidFullArmedByEnter = false;
     let stockNameMatches = [];
@@ -3157,6 +3260,8 @@
         showDiscount: true,
         showBalance: true,
         showNotes: true,
+        showLogo: true,
+        showQr: true,
         footerNote: ''
       };
       stockItems = [];
@@ -3679,7 +3784,8 @@
       if (!sameAccount && !fallbackLocal) {
         resetFreshStateInMemory();
       } else {
-        loadLocalCache();
+    
+    loadLocalCache();
         if (fallbackLocal) {
           if (Array.isArray(fallbackLocal.stockItems)) stockItems = fallbackLocal.stockItems;
           if (Array.isArray(fallbackLocal.customers)) customers = fallbackLocal.customers;
@@ -3768,6 +3874,35 @@
       }
     }
 
+    // Global Escape handler for closing open dialogs (kept outside cloud-sync logic).
+    document.addEventListener('keydown', function (e) {
+      if (e.key !== 'Escape') return;
+      const closableModals = [
+        ['invoice-modal', () => closeInvoiceModal()],
+        ['payment-modal', () => closePaymentModal()],
+        ['customer-detail-modal', () => closeCustomerDetailModal()],
+        ['bill-format-modal', () => closeBillFormatModal()],
+        ['backup-modal', () => closeBackupModal()],
+        ['help-modal', () => closeHelpModal()],
+        ['feedback-modal', () => closeFeedbackModal()],
+        ['about-modal', () => closeAboutModal()],
+        ['account-info-modal', () => closeAccountInfoModal()],
+        ['owner-login-modal', () => closeOwnerLoginModal()],
+        ['purchase-modal', () => {
+          if (isSoftwareUnlocked()) closeDesktopPurchaseModal();
+        }],
+        ['setup-modal', () => closeShopSetupModal()]
+      ];
+      for (const [id, fn] of closableModals) {
+        const el = document.getElementById(id);
+        if (el && el.classList.contains('open')) {
+          e.preventDefault();
+          fn();
+          break;
+        }
+      }
+    });
+
     window.openShopSetupModal = function (firstTime = false) {
       if (!ensureUnlockedOrPrompt('Shop Setup')) return;
       document.getElementById('setup-shop-name').value = shopConfig?.shopName || '';
@@ -3848,6 +3983,8 @@
         showDiscount: !!document.getElementById('bf-show-discount')?.checked,
         showBalance: !!document.getElementById('bf-show-balance')?.checked,
         showNotes: !!document.getElementById('bf-show-notes')?.checked,
+        showLogo: !!document.getElementById('bf-show-logo')?.checked,
+        showQr: !!document.getElementById('bf-show-qr')?.checked,
         footerNote: (document.getElementById('bf-footer-note')?.value || '').trim(),
         billQuote: (document.getElementById('bf-bill-quote')?.value || '').trim()
       };
@@ -3878,10 +4015,12 @@
 
       return `
         <div class="inv-preview-header">
-          <div>
-            <h2 style="font-size:1.1rem; font-weight:800;">${inv.shopName || 'INVOICE'}</h2>
+          <div style="display:flex;align-items:center;gap:10px;">
+            ${(fmt.showLogo !== false && shopConfig?.shopLogo) ? `<img src="${shopConfig.shopLogo}" alt="Shop logo" style="width:64px;height:64px;object-fit:contain;">` : ''}
+            <div><h2 style="font-size:1.1rem; font-weight:800;">${inv.shopName || 'INVOICE'}</h2>
             ${inv.shopAddress ? `<div style="font-size:0.72rem;color:#334155">${escapeAttr(inv.shopAddress)}</div>` : ''}
             ${(fmt.showGst !== false && inv.shopGst) ? `<div style="font-size:0.74rem; color:#334155;">GSTIN: ${escapeAttr(inv.shopGst)}</div>` : ''}
+            </div>
           </div>
           <div style="text-align:right; font-size:0.76rem;">
             <div><strong>Bill No:</strong> ${inv.invNo}</div>
@@ -3908,6 +4047,7 @@
           </div>
         </div>` : ''}
 
+        ${inv.ewayBill?.enabled ? `<div style="border:1px solid #94a3b8;border-radius:5px;padding:7px;margin:8px 0;font-size:.72rem;"><strong>E-WAY BILL / TRANSPORT DETAILS</strong><br/>${escapeAttr(inv.ewayBill.supplyType || '')} · ${escapeAttr(inv.ewayBill.documentType || '')} · Doc: ${escapeAttr(inv.ewayBill.documentNo || inv.invNo || '')}<br/>From: ${escapeAttr(inv.ewayBill.dispatchFrom || '')} · To: ${escapeAttr(inv.ewayBill.shipTo || '')}<br/>Transporter: ${escapeAttr(inv.ewayBill.transporterName || '')} (${escapeAttr(inv.ewayBill.transporterId || '')}) · Vehicle: ${escapeAttr(inv.ewayBill.vehicleNo || '')} · Distance: ${escapeAttr(inv.ewayBill.distanceKm || '')} KM</div>` : ''}
         <table class="inv-preview-table">
           <thead>
             <tr>
@@ -3942,6 +4082,7 @@
             ${fmt.showBalance !== false ? `<div style="color:#dc2626; font-weight:800;">Balance Due: ${Number(inv.amountDue || 0).toFixed(2)}</div>` : ''}
           </div>
         </div>
+        ${fmt.showQr !== false ? `<div style="display:flex;justify-content:flex-end;align-items:center;gap:8px;margin-top:12px;font-size:.65rem;color:#475569;"><span>Scan to view this bill on mobile</span><div id="invoice-qr-code" style="width:112px;height:112px;"></div></div>` : ''}
       `;
     }
 
@@ -3983,21 +4124,29 @@
       };
 
       box.innerHTML = buildInvoiceMarkup(sampleInv, fmt);
+      if (fmt.showQr !== false) renderInvoiceQr(sampleInv, 'invoice-qr-code');
     };
 
     window.openBillFormatModal = function () {
       if (!ensureUnlockedOrPrompt('Bill Format')) return;
-      document.getElementById('bf-paper-size').value = billFormat.paperSize || 'a4';
-      document.getElementById('bf-show-gst').checked = billFormat.showGst !== false;
-      document.getElementById('bf-show-customer').checked = billFormat.showCustomer !== false;
-      document.getElementById('bf-show-tax').checked = billFormat.showTax !== false;
-      document.getElementById('bf-show-discount').checked = billFormat.showDiscount !== false;
-      document.getElementById('bf-show-balance').checked = billFormat.showBalance !== false;
-      document.getElementById('bf-show-notes').checked = billFormat.showNotes !== false;
-      document.getElementById('bf-footer-note').value = billFormat.footerNote || '';
-      document.getElementById('bf-bill-quote').value = billFormat.billQuote || '';
-      renderLiveFormatPreview();
-      document.getElementById('bill-format-modal').classList.add('open');
+      const modal = document.getElementById('bill-format-modal');
+      if (!modal) return;
+      const setValue = (id, value) => { const el = document.getElementById(id); if (el) el.value = value; };
+      const setChecked = (id, value) => { const el = document.getElementById(id); if (el) el.checked = value; };
+      setValue('bf-paper-size', billFormat.paperSize || 'a4');
+      setChecked('bf-show-gst', billFormat.showGst !== false);
+      setChecked('bf-show-customer', billFormat.showCustomer !== false);
+      setChecked('bf-show-tax', billFormat.showTax !== false);
+      setChecked('bf-show-discount', billFormat.showDiscount !== false);
+      setChecked('bf-show-balance', billFormat.showBalance !== false);
+      setChecked('bf-show-notes', billFormat.showNotes !== false);
+      setChecked('bf-show-logo', billFormat.showLogo !== false);
+      setChecked('bf-show-qr', billFormat.showQr !== false);
+      setValue('bf-footer-note', billFormat.footerNote || '');
+      setValue('bf-bill-quote', billFormat.billQuote || '');
+      modal.classList.add('open');
+      try { renderLiveFormatPreview(); }
+      catch (e) { console.warn('Preview render warning:', e); }
     };
 
     window.closeBillFormatModal = function () {
@@ -4378,7 +4527,18 @@
     }
 
     function nextBillNumber() {
-      return String(1001 + invoices.length);
+      let maxNum = 1000;
+      invoices.forEach((inv) => {
+        const raw = String(inv?.billNo || inv?.invNo || '').trim();
+        const num = parseInt(raw.replace(/\D+/g, ''), 10);
+        if (!Number.isNaN(num) && num > maxNum) maxNum = num;
+      });
+      let candidate = maxNum + 1;
+      const existingSet = new Set(
+        invoices.map((i) => String(i?.billNo || i?.invNo || '').trim())
+      );
+      while (existingSet.has(String(candidate))) candidate += 1;
+      return String(candidate);
     }
 
     function resetInvoiceForm() {
@@ -4400,6 +4560,11 @@
       document.getElementById('inv-date').value = today;
       if (document.getElementById('inv-salesman')) document.getElementById('inv-salesman').value = '';
       document.getElementById('inv-notes').value = '';
+      document.getElementById('inv-eway-enabled').checked = false;
+      ['eway-doc-no','eway-distance','eway-from','eway-to','eway-transporter','eway-transporter-id','eway-vehicle'].forEach(id => { const el = document.getElementById(id); if (el) el.value = ''; });
+      document.getElementById('eway-supply-type').value = 'Outward';
+      document.getElementById('eway-doc-type').value = 'Tax Invoice';
+      toggleEwayFields();
       refreshSalesmanDatalist();
       document.getElementById('inv-discount').value = '';
       document.getElementById('inv-delivery').value = '';
@@ -4520,6 +4685,23 @@
       });
 
       document.addEventListener('keydown', function (e) {
+        if (e.key === 'Escape' && document.getElementById('quick-stock-modal')?.classList.contains('open')) {
+          e.preventDefault();
+          window.closeQuickStockPicker();
+          return;
+        }
+
+        if (e.altKey && (e.key || '').toLowerCase() === 's') {
+          e.preventDefault();
+          if (document.getElementById('tab-invoice')?.classList.contains('active')) {
+            window.openQuickStockPicker();
+          } else {
+            switchTab('invoice');
+            setTimeout(() => window.openQuickStockPicker(), 80);
+          }
+          return;
+        }
+
         if (document.getElementById('owner-login-modal').classList.contains('open') && e.key === 'Enter') {
           e.preventDefault();
           handleOwnerFirebaseLogin();
@@ -4715,16 +4897,21 @@
               return;
             }
 
-            const matched = stockItems.find(st => st.sku.toLowerCase() === codeRaw.toLowerCase());
+            const matched = stockItems.find(st =>
+              String(st.sku || '').toLowerCase() === codeRaw.toLowerCase()
+            );
             if (matched) {
-              tr.dataset.stockId = matched.id;
-              tr.querySelector('.row-name').value = matched.name;
-              tr.querySelector('.row-price').value = matched.sellPrice;
-              tr.querySelector('.row-tax').value = matched.taxPct || 0;
+              applyMatchedProduct(tr, matched);
+              tr.querySelector('.row-qty').value = 1;
               calculateAll();
-              const qtyInp = tr.querySelector('.row-qty');
-              qtyInp.focus();
-              qtyInp.select();
+
+              // Move directly to the next empty barcode field for continuous scanning.
+              let nextTr = tr.nextElementSibling;
+              if (!nextTr || nextTr.querySelector('.row-sku')?.value.trim()) {
+                addItemRow(true);
+                nextTr = document.getElementById('items-tbody').lastElementChild;
+              }
+              nextTr?.querySelector('.row-sku')?.focus();
               return;
             }
             tr.querySelector('.row-name').focus();
@@ -5246,6 +5433,85 @@ setStatText('stat-total-profit', totalProfit.toFixed(2));
       qtyInput.select();
     }
 
+    window.openQuickStockPicker = function () {
+      if (!ensureUnlockedOrPrompt('Billing')) return;
+      const modal = document.getElementById('quick-stock-modal');
+      const inp = document.getElementById('quick-stock-search-input');
+      if (!modal) return;
+      if (inp) inp.value = '';
+      window.renderQuickStockList();
+      modal.classList.add('open');
+      setTimeout(() => inp?.focus(), 50);
+    };
+
+    window.closeQuickStockPicker = function () {
+      document.getElementById('quick-stock-modal')?.classList.remove('open');
+    };
+
+    window.renderQuickStockList = function () {
+      const tbody = document.getElementById('quick-stock-tbody');
+      if (!tbody) return;
+      const q = (document.getElementById('quick-stock-search-input')?.value || '').trim().toLowerCase();
+
+      const matches = stockItems.filter(st => {
+        if (!q) return true;
+        const searchable = [
+          st.sku, st.brand, st.category, st.name
+        ].map(value => String(value || '')).join(' ').toLowerCase();
+        return searchable.includes(q);
+      });
+
+      if (!matches.length) {
+        tbody.innerHTML = '<tr><td colspan="6" style="color:var(--muted);">No matching items found.</td></tr>';
+        return;
+      }
+
+      tbody.innerHTML = matches.map((st, index) => `
+        <tr>
+          <td><strong>${escapeAttr(st.sku || '')}</strong></td>
+          <td>${escapeAttr(st.brand || st.category || 'General')}</td>
+          <td><strong>${escapeAttr(st.name || '')}</strong></td>
+          <td>₹${Number(st.sellPrice || 0).toFixed(2)}</td>
+          <td>${Number(st.stock || 0)}</td>
+          <td><button type="button" class="btn btn-primary quick-stock-add-btn" data-stock-index="${index}" style="padding:3px 8px;">Add</button></td>
+        </tr>
+      `).join('');
+
+      // Use listeners rather than interpolating stock IDs into inline JavaScript.
+      tbody.querySelectorAll('.quick-stock-add-btn').forEach((button, index) => {
+        button.addEventListener('click', () => {
+          const product = matches[index];
+          if (product) window.selectStockFromQuickModal(product.id);
+        });
+      });
+    };
+
+    window.selectStockFromQuickModal = function (stockId) {
+      const prod = stockItems.find(s => String(s.id) === String(stockId));
+      if (!prod) return;
+
+      const tbody = document.getElementById('items-tbody');
+      if (!tbody) return;
+
+      let targetTr = Array.from(tbody.querySelectorAll('tr')).find(tr =>
+        !tr.querySelector('.row-sku')?.value.trim() &&
+        !tr.querySelector('.row-name')?.value.trim()
+      );
+
+      if (!targetTr) {
+        addItemRow(false);
+        targetTr = tbody.lastElementChild;
+      }
+      if (!targetTr) return;
+
+      applyMatchedProduct(targetTr, prod);
+      targetTr.querySelector('.row-qty').value = 1;
+      calculateAll();
+      window.closeQuickStockPicker();
+      targetTr.querySelector('.row-qty')?.focus();
+      targetTr.querySelector('.row-qty')?.select();
+    };
+
     window.removeRow = function (btn) {
       if (!ensureUnlockedOrPrompt('Billing')) return;
       const tbody = document.getElementById('items-tbody');
@@ -5368,6 +5634,111 @@ setStatText('stat-total-profit', totalProfit.toFixed(2));
       return { subTotal, discount, taxTotal, delivery, currentInvTotal, prevDue, grandTotal, paid, billDue, amountDue };
     };
 
+    window.toggleEwayFields = function () {
+      const enabled = !!document.getElementById('inv-eway-enabled')?.checked;
+      const panel = document.getElementById('eway-fields');
+      if (panel) panel.hidden = !enabled;
+    };
+
+    window.openEwayFromNav = function () {
+      if (!ensureUnlockedOrPrompt('E-Way Bill')) return;
+      switchTab('invoice');
+      const chk = document.getElementById('inv-eway-enabled');
+      if (chk) {
+        chk.checked = true;
+        toggleEwayFields();
+        setTimeout(() => { document.getElementById('eway-doc-no')?.focus(); }, 80);
+      }
+    };
+    function collectEwayDetails() {
+      if (!document.getElementById('inv-eway-enabled')?.checked) return null;
+      const val = id => (document.getElementById(id)?.value || '').trim();
+      return {
+        enabled: true, supplyType: val('eway-supply-type') || 'Outward',
+        documentType: val('eway-doc-type') || 'Tax Invoice',
+        documentNo: val('eway-doc-no') || (document.getElementById('inv-no')?.value || '').trim(),
+        distanceKm: val('eway-distance'), dispatchFrom: val('eway-from'),
+        shipTo: val('eway-to') || (document.getElementById('ship-addr')?.value || '').trim(),
+        transporterName: val('eway-transporter'), transporterId: val('eway-transporter-id'),
+        vehicleNo: val('eway-vehicle')
+      };
+    }
+    window.openEwayBillPortal = function () {
+      window.open('https://ewaybillgst.gov.in/', '_blank', 'noopener');
+    };
+    function invoiceQrUrl(inv) {
+      const payload = { type: 'FORTIS_INVOICE', version: 1, invoice: {
+        invNo: inv.invNo || '', date: inv.date || '', shopName: inv.shopName || '',
+        shopGst: inv.shopGst || '', shopAddress: inv.shopAddress || '',
+        customer: inv.name || '', phone: inv.phone || '',
+        items: (inv.items || []).map(x => ({ name: x.name, qty: x.qty, rate: x.price, total: x.total })),
+        grandTotal: Number(inv.grandTotal || 0), paid: Number(inv.paid || 0),
+        balanceDue: Number(inv.amountDue || 0), ewayBill: inv.ewayBill || null
+      }};
+      const bytes = new TextEncoder().encode(JSON.stringify(payload));
+      let binary = ''; bytes.forEach(b => binary += String.fromCharCode(b));
+      const encoded = btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+      return `${location.origin}${location.pathname}#fortis-bill=${encoded}`;
+    }
+    function renderInvoiceQr(inv, targetId = 'invoice-qr-code') {
+      const target = document.getElementById(targetId);
+      if (!target || !window.QRCode || billFormat.showQr === false) return;
+      target.innerHTML = '';
+      new QRCode(target, { text: invoiceQrUrl(inv), width: 112, height: 112, correctLevel: QRCode.CorrectLevel.M });
+    }
+    function createInvoiceQrDataUrl(inv) {
+      if (!window.QRCode) return null;
+      let holder = null;
+      try {
+        holder = document.createElement('div');
+        holder.style.position = 'fixed';
+        holder.style.left = '-9999px';
+        document.body.appendChild(holder);
+
+        new QRCode(holder, {
+          text: invoiceQrUrl(inv),
+          width: 180,
+          height: 180,
+          correctLevel: QRCode.CorrectLevel.M
+        });
+
+        const canvas = holder.querySelector('canvas');
+        if (canvas && canvas.width > 0 && canvas.height > 0) {
+          return canvas.toDataURL('image/png');
+        }
+        return null;
+      } catch (e) {
+        console.warn('QR generation skipped:', e);
+        return null;
+      } finally {
+        if (holder && holder.parentNode) holder.parentNode.removeChild(holder);
+      }
+    }
+    window.showScannedFortisBill = function () {
+      const match = location.hash.match(/#fortis-bill=([A-Za-z0-9_-]+)/);
+      if (!match) return;
+      try {
+        const binary = atob(match[1].replace(/-/g, '+').replace(/_/g, '/'));
+        const bytes = Uint8Array.from(binary, c => c.charCodeAt(0));
+        const data = JSON.parse(new TextDecoder().decode(bytes));
+        if (data.type !== 'FORTIS_INVOICE' || !data.invoice) return;
+        const inv = data.invoice;
+        document.body.classList.remove('auth-locked', 'billing-screen-active');
+        document.querySelector('header')?.remove();
+        document.querySelectorAll('body > section, body > main').forEach(el => el.remove());
+        document.body.innerHTML = `<main style="max-width:760px;margin:20px auto;padding:16px;background:#fff;color:#0f172a;border:1px solid #cbd5e1;border-radius:10px;font:14px Arial;">
+          <h2>${escapeAttr(inv.shopName || 'FORTIS BILL')}</h2><div>${escapeAttr(inv.shopAddress || '')}</div><div>GSTIN: ${escapeAttr(inv.shopGst || '-')}</div>
+          <hr style="margin:12px 0"><h3>Invoice ${escapeAttr(inv.invNo || '')}</h3><div>Date: ${escapeAttr(inv.date || '')}</div>
+          <div>Customer: ${escapeAttr(inv.customer || '-')} · ${escapeAttr(inv.phone || '')}</div>
+          <table style="width:100%;border-collapse:collapse;margin-top:12px;"><thead><tr><th style="text-align:left;padding:6px;border-bottom:1px solid #bbb;">Item</th><th>Qty</th><th>Rate</th><th>Total</th></tr></thead>
+          <tbody>${(inv.items || []).map(x => `<tr><td style="padding:6px;border-bottom:1px solid #ddd;">${escapeAttr(x.name || '')}</td><td style="text-align:center;">${Number(x.qty || 0)}</td><td style="text-align:right;">₹${Number(x.rate || 0).toFixed(2)}</td><td style="text-align:right;">₹${Number(x.total || 0).toFixed(2)}</td></tr>`).join('')}</tbody></table>
+          <h3 style="text-align:right;margin-top:14px;">Grand Total: ₹${Number(inv.grandTotal || 0).toFixed(2)}</h3>
+          <div style="text-align:right;">Paid: ₹${Number(inv.paid || 0).toFixed(2)} | Balance: ₹${Number(inv.balanceDue || 0).toFixed(2)}</div>
+          ${inv.ewayBill ? `<p style="margin-top:12px;"><strong>E-Way Bill details recorded:</strong> ${escapeAttr(inv.ewayBill.documentNo || '')} · ${escapeAttr(inv.ewayBill.vehicleNo || '')}</p>` : ''}
+          <p style="margin-top:18px;color:#64748b;font-size:12px;">Customer-view copy encoded in the invoice QR. Verify the original bill with the issuing shop.</p></main>`;
+      } catch (err) { console.warn('Invalid FORTIS invoice QR payload', err); }
+    };
+
     function collectItems() {
       const list = [];
       document.querySelectorAll('#items-tbody tr').forEach(tr => {
@@ -5417,7 +5788,7 @@ setStatText('stat-total-profit', totalProfit.toFixed(2));
         return;
       }
 
-      const invNo = document.getElementById('inv-no').value.trim();
+      let invNo = document.getElementById('inv-no').value.trim();
       if (!invNo) {
         errEl.innerText = "Error: Bill No is required!";
         errEl.classList.add('show');
@@ -5431,10 +5802,20 @@ setStatText('stat-total-profit', totalProfit.toFixed(2));
           invoices.splice(oldIdx, 1);
         }
       } else {
-        if (invoices.some(b => String(b.invNo).toLowerCase() === invNo.toLowerCase())) {
-          errEl.innerText = `Error: Bill No "${invNo}" already exists! One bill per Bill No is allowed.`;
+        // Re-check immediately before creating a new invoice; another device may
+        // have used the number shown in this form since it was opened.
+        const numberExists = () => invoices.some(b =>
+          String(b?.billNo || b?.invNo || '').trim().toLowerCase() === invNo.toLowerCase()
+        );
+        if (numberExists()) {
+          invNo = nextBillNumber();
+          document.getElementById('inv-no').value = invNo;
+          errEl.innerText = `Bill number was already used on another device. Updated to ${invNo}.`;
           errEl.classList.add('show');
-          return;
+          if (numberExists()) {
+            errEl.innerText = 'Could not assign a unique bill number. Please try again.';
+            return;
+          }
         }
       }
 
@@ -5493,6 +5874,7 @@ setStatText('stat-total-profit', totalProfit.toFixed(2));
         shipName,
         shipAddr,
         notes,
+        ewayBill: collectEwayDetails(),
         items,
         billProfit,
         ...calc
@@ -5532,6 +5914,18 @@ setStatText('stat-total-profit', totalProfit.toFixed(2));
       if (document.getElementById('inv-salesman')) document.getElementById('inv-salesman').value = inv.salesman || '';
       document.getElementById('inv-pay-mode').value = inv.payMode || 'Cash';
       document.getElementById('inv-notes').value = inv.notes || '';
+      const ew = inv.ewayBill || null;
+      document.getElementById('inv-eway-enabled').checked = !!ew;
+      document.getElementById('eway-supply-type').value = ew?.supplyType || 'Outward';
+      document.getElementById('eway-doc-type').value = ew?.documentType || 'Tax Invoice';
+      document.getElementById('eway-doc-no').value = ew?.documentNo || '';
+      document.getElementById('eway-distance').value = ew?.distanceKm || '';
+      document.getElementById('eway-from').value = ew?.dispatchFrom || '';
+      document.getElementById('eway-to').value = ew?.shipTo || '';
+      document.getElementById('eway-transporter').value = ew?.transporterName || '';
+      document.getElementById('eway-transporter-id').value = ew?.transporterId || '';
+      document.getElementById('eway-vehicle').value = ew?.vehicleNo || '';
+      toggleEwayFields();
       document.getElementById('inv-discount').value = inv.discount || '';
       document.getElementById('inv-delivery').value = inv.delivery || '';
       document.getElementById('inv-paid').value = inv.paid || '';
@@ -5581,6 +5975,7 @@ setStatText('stat-total-profit', totalProfit.toFixed(2));
         shipName: document.getElementById('ship-name').value.trim(),
         shipAddr: document.getElementById('ship-addr').value.trim(),
         notes: document.getElementById('inv-notes').value.trim(),
+        ewayBill: collectEwayDetails(),
         items,
         ...calc
       });
@@ -5588,6 +5983,7 @@ setStatText('stat-total-profit', totalProfit.toFixed(2));
 
     function showInvoiceDisplay(inv) {
       activePreviewData = inv;
+      window.activePreviewData = inv;
       const modalBox = document.getElementById('invoice-modal-content');
       modalBox.classList.remove('paper-80mm', 'paper-58mm');
       if (billFormat.paperSize === '80mm') modalBox.classList.add('paper-80mm');
@@ -5597,21 +5993,37 @@ setStatText('stat-total-profit', totalProfit.toFixed(2));
         ${buildInvoiceMarkup(inv, billFormat)}
         <div class="modal-actions">
           <button type="button" class="btn btn-primary" onclick="downloadInvoicePDF()">Download PDF</button>
-          <button type="button" class="btn btn-whatsapp" onclick="sendWhatsAppPDF(activePreviewData)">Send Customer</button>
+          <button type="button" class="btn btn-whatsapp" onclick="sendWhatsAppPDF(window.activePreviewData || activePreviewData)">Send Customer</button>
+          ${activePreviewData?.ewayBill?.enabled ? '<button type="button" class="btn btn-warning" onclick="openEwayBillPortal()">Official E-Way Portal</button>' : ''}
           <button type="button" class="btn btn-accent" onclick="window.print()">Print</button>
           <button type="button" class="btn btn-secondary" onclick="closeInvoiceModal()">Close (Enter)</button>
         </div>
       `;
 
       document.getElementById('invoice-modal').classList.add('open');
+      if (billFormat.showQr !== false) renderInvoiceQr(inv);
     }
 
-    window.downloadInvoicePDF = function () {
+    window.downloadInvoicePDF = function (invArg) {
       if (!ensureUnlockedOrPrompt('Billing')) return;
-      if (!activePreviewData || !window.jspdf) return;
-      const doc = buildInvoicePDFDoc(activePreviewData);
-      const fileName = 'Bill_' + (activePreviewData.invNo || 'Invoice') + '.pdf';
-      doc.save(fileName);
+      const data = invArg || window.activePreviewData || activePreviewData;
+      if (!data) {
+        alert('No invoice data available to generate PDF.');
+        return;
+      }
+      if (!window.jspdf || !window.jspdf.jsPDF) {
+        alert('PDF library failed to load. Printing bill instead.');
+        window.print();
+        return;
+      }
+      try {
+        const doc = buildInvoicePDFDoc(data);
+        const fileName = 'Bill_' + (data.invNo || 'Invoice') + '.pdf';
+        doc.save(fileName);
+      } catch (err) {
+        console.error('PDF download error:', err);
+        alert('Could not generate PDF: ' + (err.message || err));
+      }
     };
 
     window.closeInvoiceModal = function () {
@@ -5625,7 +6037,16 @@ setStatText('stat-total-profit', totalProfit.toFixed(2));
 
       doc.setFontSize(16);
       doc.setFont(undefined, 'bold');
-      doc.text(inv.shopName || "INVOICE", 14, 16);
+      if (billFormat.showLogo !== false && shopConfig?.shopLogo) {
+        try {
+          const logoData = String(shopConfig.shopLogo);
+          const imgType = /^data:image\/(?:jpeg|jpg)/i.test(logoData) ? 'JPEG' : 'PNG';
+          doc.addImage(logoData, imgType, 14, 8, 18, 18);
+        } catch (logoErr) {
+          console.warn('Logo skipped in PDF:', logoErr);
+        }
+      }
+      doc.text(inv.shopName || "INVOICE", (billFormat.showLogo !== false && shopConfig?.shopLogo) ? 36 : 14, 16);
 
       doc.setFontSize(9);
       doc.setFont(undefined, 'normal');
@@ -5646,6 +6067,13 @@ setStatText('stat-total-profit', totalProfit.toFixed(2));
       }
 
       let y = Math.max(54, custY + 4);
+      if (inv.ewayBill?.enabled) {
+        doc.setFont(undefined, 'bold'); doc.text('E-WAY BILL / TRANSPORT DETAILS', 14, y); y += 5;
+        doc.setFont(undefined, 'normal');
+        const ew = inv.ewayBill;
+        const ewayLines = doc.splitTextToSize(`Type: ${ew.supplyType || ''} | Document: ${ew.documentType || ''} ${ew.documentNo || inv.invNo || ''} | From: ${ew.dispatchFrom || ''} | To: ${ew.shipTo || ''} | Transporter: ${ew.transporterName || ''} ${ew.transporterId || ''} | Vehicle: ${ew.vehicleNo || ''} | Distance: ${ew.distanceKm || ''} KM`, 180);
+        doc.text(ewayLines, 14, y); y += ewayLines.length * 4 + 3;
+      }
       doc.setFont(undefined, 'bold');
       doc.text("#", 14, y);
       doc.text("Item", 24, y);
@@ -5694,14 +6122,39 @@ setStatText('stat-total-profit', totalProfit.toFixed(2));
         doc.text(`Balance Due: ${Number(inv.amountDue || 0).toFixed(2)}`, 130, y);
       }
 
-      if (billFormat.showNotes !== false && (billFormat.footerNote || billFormat.billQuote)) {
-        y += 10;
+    if (billFormat.showNotes !== false && (billFormat.footerNote || billFormat.billQuote)) {
+        y += 8;
         doc.setFontSize(8.5);
         doc.setFont(undefined, 'normal');
-        if (billFormat.billQuote) { doc.text(String(billFormat.billQuote), 14, y); y += 5; }
-        if (billFormat.footerNote) doc.text(String(billFormat.footerNote), 14, y);
+
+        if (billFormat.billQuote) {
+          if (y > 265) { doc.addPage(); y = 18; }
+          const quoteLines = doc.splitTextToSize(String(billFormat.billQuote), 182);
+          doc.text(quoteLines, 14, y);
+          y += quoteLines.length * 4.5 + 3;
+        }
+
+        if (billFormat.footerNote) {
+          if (y > 265) { doc.addPage(); y = 18; }
+          const footerLines = doc.splitTextToSize(String(billFormat.footerNote), 182);
+          doc.text(footerLines, 14, y);
+          y += footerLines.length * 4.5 + 3;
+        }
       }
 
+      if (billFormat.showQr !== false) {
+        const qrData = createInvoiceQrDataUrl(inv);
+        if (qrData && qrData.startsWith('data:image/png')) {
+          if (y > 250) { doc.addPage(); y = 18; }
+          try {
+            doc.addImage(qrData, 'PNG', 165, Math.min(y + 2, 260), 28, 28);
+            doc.setFontSize(7);
+            doc.text('Scan to view bill', 164, Math.min(y + 32, 292));
+          } catch (qrErr) {
+            console.warn('QR skipped in PDF:', qrErr);
+          }
+        }
+      }
       return doc;
     }
 
@@ -5721,6 +6174,7 @@ setStatText('stat-total-profit', totalProfit.toFixed(2));
         phone: document.getElementById('cust-phone').value.trim(),
         address: document.getElementById('cust-addr').value.trim(),
         custGst: document.getElementById('cust-gst').value.trim(),
+        ewayBill: collectEwayDetails(),
         items,
         ...calc
       };
@@ -5729,31 +6183,72 @@ setStatText('stat-total-profit', totalProfit.toFixed(2));
     };
 
     async function sharePDFOrWhatsApp(doc, fileName, phoneRaw, inv) {
-      // Generate the PDF first, then explicitly open the customer's WhatsApp chat.
-      // Browsers do not permit a webpage to silently attach a local PDF to WhatsApp.
-      try { doc.save(fileName); }
-      catch (err) { alert('Could not download the bill PDF. Please try Download PDF.'); return; }
       let phone = (phoneRaw || '').trim().replace(/\D/g, '');
       if (phone.length === 10) phone = '91' + phone;
-      if (phone.length < 11 || phone.length > 13) {
-        alert('Bill PDF downloaded. Please enter a valid customer phone number to open WhatsApp.');
+
+      const billText = `Hello ${inv.name || 'Customer'},\nYour bill *#${inv.invNo || ''}* from *${inv.shopName || 'our shop'}* is ready.\n*Grand Total:* ₹${Number(inv.grandTotal || 0).toFixed(2)}\n*Paid:* ₹${Number(inv.paid || 0).toFixed(2)}\n*Balance Due:* ₹${Number(inv.amountDue || 0).toFixed(2)}`;
+
+      // Mobile / supported browsers: share the actual PDF file through the native share sheet.
+      try {
+        if (typeof File !== 'undefined' && navigator.share) {
+          const pdfBlob = doc.output('blob');
+          const pdfFile = new File([pdfBlob], fileName, { type: 'application/pdf' });
+          if (navigator.canShare && navigator.canShare({ files: [pdfFile] })) {
+            await navigator.share({
+              title: `Invoice ${inv.invNo || ''}`,
+              text: billText,
+              files: [pdfFile]
+            });
+            return;
+          }
+        }
+      } catch (shareErr) {
+        if (shareErr && shareErr.name === 'AbortError') return;
+        console.warn('Native file share fallback:', shareErr);
+      }
+
+      // Desktop / fallback: download the PDF and open the WhatsApp chat.
+      try {
+        doc.save(fileName);
+      } catch (err) {
+        alert('Could not download the bill PDF. Please try Download PDF.');
         return;
       }
-      const msg = encodeURIComponent(`Hello ${inv.name || 'Customer'}, your bill ${inv.invNo || ''} from ${inv.shopName || 'our shop'} is ready. Please find the PDF downloaded with this message and attach it here.`);
-      const waUrl = `https://wa.me/${phone}?text=${msg}`;
-      const waWindow = window.open(waUrl, '_blank');
-      if (!waWindow) window.location.href = waUrl;
-      alert('Bill PDF downloaded and WhatsApp chat opened. Attach the downloaded PDF and press Send.');
+
+      if (phone.length < 11 || phone.length > 13) {
+        alert('Bill PDF downloaded! Enter a valid 10-digit customer mobile number to open WhatsApp.');
+        return;
+      }
+
+      const msg = encodeURIComponent(billText + '\n\n(Please find the downloaded PDF bill attached)');
+      const waUrl = `https://api.whatsapp.com/send?phone=${phone}&text=${msg}`;
+      const a = document.createElement('a');
+      a.href = waUrl;
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer';
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
     }
 
     window.sendWhatsAppPDF = async function (inv) {
       if (!ensureUnlockedOrPrompt('Billing')) return;
+      const targetInv = inv || window.activePreviewData || activePreviewData;
+      if (!targetInv) {
+        alert('No bill details found to send.');
+        return;
+      }
       if (!window.jspdf || !window.jspdf.jsPDF) {
         window.print();
         return;
       }
-      const doc = buildInvoicePDFDoc(inv);
-      await sharePDFOrWhatsApp(doc, `Bill_${inv.invNo || 'Invoice'}.pdf`, inv.phone, inv);
+      try {
+        const doc = buildInvoicePDFDoc(targetInv);
+        await sharePDFOrWhatsApp(doc, `Bill_${targetInv.invNo || 'Invoice'}.pdf`, targetInv.phone, targetInv);
+      } catch (err) {
+        console.error('Send customer error:', err);
+        alert('Could not prepare bill for customer: ' + (err.message || err));
+      }
     };
 
     function buildCustomerStatementPDF(c) {
@@ -6223,6 +6718,9 @@ setStatText('stat-total-profit', totalProfit.toFixed(2));
     }
 
     function bindInstantSearchListeners() {
+      const quickStockSearch = document.getElementById('quick-stock-search-input');
+      quickStockSearch?.addEventListener('input', window.renderQuickStockList);
+
       const bindLive = (id, handler) => {
         const el = document.getElementById(id);
         if (!el) return;
@@ -6272,7 +6770,81 @@ setStatText('stat-total-profit', totalProfit.toFixed(2));
     resetInvoiceForm();
     renderAll();
 
+    window.showScannedFortisBill();
+
+
+    // Small floating calculator (independent of billing/profit calculations)
+    let fortisCalcValue = '0';
+    let fortisCalcStored = null;
+    let fortisCalcPending = null;
+    let fortisCalcFresh = false;
+
+    window.toggleFortisCalculator = function(force) {
+      const panel = document.getElementById('fortis-calculator');
+      if (!panel) return;
+      const shouldOpen = typeof force === 'boolean' ? force : !panel.classList.contains('open');
+      panel.classList.toggle('open', shouldOpen);
+      panel.setAttribute('aria-hidden', String(!shouldOpen));
+      if (shouldOpen) fortisCalcRender();
+    };
+    function fortisCalcRender() {
+      const result = document.getElementById('fortis-calc-result');
+      const expression = document.getElementById('fortis-calc-expression');
+      if (result) result.textContent = fortisCalcValue;
+      if (expression) expression.textContent = fortisCalcStored !== null && fortisCalcPending
+        ? `${fortisCalcStored} ${fortisCalcPending}` : '';
+    }
+    window.fortisCalcDigit = function(digit) {
+      if (fortisCalcFresh || fortisCalcValue === '0' || fortisCalcValue === 'Error') fortisCalcValue = digit;
+      else if (fortisCalcValue.length < 14) fortisCalcValue += digit;
+      fortisCalcFresh = false; fortisCalcRender();
+    };
+    window.fortisCalcDecimal = function() {
+      if (fortisCalcFresh || fortisCalcValue === 'Error') { fortisCalcValue = '0.'; fortisCalcFresh = false; }
+      else if (!fortisCalcValue.includes('.')) fortisCalcValue += '.';
+      fortisCalcRender();
+    };
+    window.fortisCalcClear = function() {
+      fortisCalcValue = '0'; fortisCalcStored = null; fortisCalcPending = null; fortisCalcFresh = false; fortisCalcRender();
+    };
+    window.fortisCalcBackspace = function() {
+      if (fortisCalcFresh || fortisCalcValue === 'Error' || fortisCalcValue.length <= 1) fortisCalcValue = '0';
+      else fortisCalcValue = fortisCalcValue.slice(0, -1);
+      fortisCalcFresh = false; fortisCalcRender();
+    };
+    window.fortisCalcSign = function() {
+      if (fortisCalcValue !== '0' && fortisCalcValue !== 'Error') fortisCalcValue = String(-Number(fortisCalcValue));
+      fortisCalcRender();
+    };
+    window.fortisCalcOperator = function(operator) {
+      const current = Number(fortisCalcValue);
+      if (!Number.isFinite(current)) return;
+      if (operator === '%') {
+        fortisCalcValue = String(current / 100); fortisCalcFresh = true; fortisCalcRender(); return;
+      }
+      if (fortisCalcStored !== null && fortisCalcPending && !fortisCalcFresh) fortisCalcCompute();
+      fortisCalcStored = Number(fortisCalcValue);
+      fortisCalcPending = operator;
+      fortisCalcFresh = true; fortisCalcRender();
+    };
+    function fortisCalcCompute() {
+      const a = Number(fortisCalcStored), b = Number(fortisCalcValue);
+      let answer;
+      if (fortisCalcPending === '+') answer = a + b;
+      else if (fortisCalcPending === '-') answer = a - b;
+      else if (fortisCalcPending === '×') answer = a * b;
+      else if (fortisCalcPending === '÷') answer = b === 0 ? NaN : a / b;
+      if (!Number.isFinite(answer)) fortisCalcValue = 'Error';
+      else fortisCalcValue = String(Number(answer.toPrecision(12)));
+      fortisCalcStored = null; fortisCalcPending = null;
+    }
+    window.fortisCalcEquals = function() {
+      if (fortisCalcStored === null || !fortisCalcPending) return;
+      fortisCalcCompute(); fortisCalcFresh = true; fortisCalcRender();
+    };
+
     onAuthStateChanged(auth, async (user) => {
+      if (location.hash.includes('#fortis-bill=')) return;
       currentUser = user;
       updateHeaderUserLabel();
 
@@ -6298,5 +6870,31 @@ setStatText('stat-total-profit', totalProfit.toFixed(2));
       }
     });
   </script>
+
+  <!-- Quick Stock Search Modal -->
+  <div id="quick-stock-modal" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="quick-stock-title">
+    <div class="modal-box wide-modal">
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:8px;">
+        <h3 id="quick-stock-title" style="font-size:1.05rem;">Select Item from Stock</h3>
+        <button type="button" class="btn btn-secondary" onclick="closeQuickStockPicker()">Close (Esc)</button>
+      </div>
+      <input type="text" id="quick-stock-search-input" placeholder="Type Item Name, Code, Brand or Category..." autocomplete="off" />
+      <div style="max-height: min(55vh, 440px); overflow:auto; margin-top:6px;">
+        <table>
+          <thead>
+            <tr>
+              <th>Code</th>
+              <th>Brand / Category</th>
+              <th>Item Name</th>
+              <th>Rate</th>
+              <th>Stock</th>
+              <th>Select</th>
+            </tr>
+          </thead>
+          <tbody id="quick-stock-tbody"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
 </body>
 </html>
